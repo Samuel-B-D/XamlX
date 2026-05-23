@@ -109,12 +109,28 @@ namespace XamlX.Parsers
                     {
                         var rv = ParseTypeName(info, node.Value!, xel);
 
-                        if (node.Children.Count != 0)
-                            rv.GenericArguments = node.Children.Select(Parse).ToList();
+                        int genericCount = node.Children.Count;
+                        if (genericCount != 0)
+                        {
+                            var genericArguments = new List<XamlAstXmlTypeReference>(genericCount);
+                            for (int i = 0; i < genericCount; ++i)
+                            {
+                                genericArguments.Add(Parse(node.Children[i]));
+                            }
+
+                            rv.GenericArguments = genericArguments;
+                        }
+
                         return rv;
                     }
                     var tree = CommaSeparatedParenthesesTreeParser.Parse(args);
-                    return tree.Select(Parse).ToList();
+                    var nbNodes = tree.Count;
+                    var ret = new List<XamlAstXmlTypeReference>(nbNodes);
+                    for (int i = 0; i < nbNodes; ++i)
+                    {
+                        ret.Add(Parse(tree[i]));
+                    }
+                    return ret;
                 }
                 catch (CommaSeparatedParenthesesTreeParser.ParseException e)
                 {

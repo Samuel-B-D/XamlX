@@ -16,8 +16,8 @@ namespace XamlX.IL
 #endif
     class SreTypeSystem : IXamlTypeSystem
     {
-        private List<IXamlAssembly> _assemblies = new List<IXamlAssembly>();
-        public IEnumerable<IXamlAssembly> Assemblies => EnumerateList(_assemblies);
+        private List<IXamlAssembly> _assemblies;
+        public IEnumerable<IXamlAssembly> Assemblies => _assemblies;
 
         private Dictionary<Type, SreType> _typeDic = new Dictionary<Type, SreType>();
 
@@ -28,10 +28,12 @@ namespace XamlX.IL
             // Ensure that System.ComponentModel is available
             var rasm = typeof(ISupportInitialize).Assembly;
             rasm = typeof(ITypeDescriptorContext).Assembly;
-            foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+            var domainAssemblies = AppDomain.CurrentDomain.GetAssemblies();
+            this._assemblies = new(domainAssemblies.Length);
+            for (int i = 0; i < domainAssemblies.Length; ++i)
                 try
                 {
-                    ResolveAssembly(asm);
+                    ResolveAssembly(domainAssemblies[i]);
                 }
                 catch
                 {
@@ -43,16 +45,25 @@ namespace XamlX.IL
         
         public IXamlAssembly? FindAssembly(string name)
         {
-            return Assemblies.FirstOrDefault(a => a.Name.ToLowerInvariant() == name.ToLowerInvariant());
+            for (int i = 0; i < _assemblies.Count; ++i)
+            {
+                var a = _assemblies[i];
+                if (a.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) return a;
+            }
+
+            return null;
         }
 
         SreAssembly? ResolveAssembly(Assembly asm)
         {
-            if (asm.IsDynamic)
-                return null;
-            foreach (var a in Assemblies)
-                if (((SreAssembly)a).Assembly == asm)
-                    return (SreAssembly)a;
+            if (asm.IsDynamic) return null;
+
+            for (int i = 0; i < this._assemblies.Count; ++i)
+            {
+                var a = this._assemblies[i];
+                if (((SreAssembly)a).Assembly == asm) return (SreAssembly)a;
+            }
+            
             var n = new SreAssembly(this, asm);
             _assemblies.Add(n);
             n.Init();
@@ -82,9 +93,9 @@ namespace XamlX.IL
 
         public IXamlType? FindType([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.All)] string name)
         {
-            foreach (var asm in Assemblies)
+            for (int i = 0; i < this._assemblies.Count; ++i)
             {
-                var t = asm.FindType(name);
+                var t = _assemblies[i].FindType(name);
                 if (t != null)
                     return t;
             }
@@ -92,36 +103,31 @@ namespace XamlX.IL
             return null;
         }
 
-        private static IEnumerable<T> EnumerateList<T>(IList<T> list)
-        {
-            for (var c = 0; c < list.Count; c++)
-                yield return list[c];
-        }
-
         class SreAssembly : IXamlAssembly
         {
             private readonly SreTypeSystem _system;
             private IReadOnlyList<IXamlCustomAttribute>? _customAttributes;
-            public Assembly Assembly { get; }
+            protected Assembly _assembly;
+            public Assembly Assembly => _assembly;
 
             public SreAssembly(SreTypeSystem system, Assembly asm)
             {
                 _system = system;
-                Assembly = asm;
+                _assembly = asm;
             }
 
 
             public bool Equals(IXamlAssembly? other)
-                => other is SreAssembly typedOther && Assembly == typedOther.Assembly;
+                => other is SreAssembly typedOther && _assembly == typedOther._assembly;
 
-            public string Name => Assembly.GetName().Name ?? string.Empty;
+            public string Name => _assembly.GetName().Name ?? string.Empty;
 
             public IReadOnlyList<IXamlType> Types { get; private set; } = [];
             private Dictionary<string, SreType> _typeDic = [];
 
             [UnconditionalSuppressMessage("Trimming", "IL2072", Justification = TrimmingMessages.TrimmedAttributes)]
             public IReadOnlyList<IXamlCustomAttribute> CustomAttributes
-                => _customAttributes ??= Assembly.GetCustomAttributesData().Select(a => new SreCustomAttribute(
+                => _customAttributes ??= _assembly.GetCustomAttributesData().Select(a => new SreCustomAttribute(
                     _system, a, _system.ResolveType(a.AttributeType))).ToList();
 
             public IXamlType? FindType(string fullName)
@@ -135,8 +141,8 @@ namespace XamlX.IL
             [RequiresUnreferencedCode("DynamicallyAccessedMembers")]
             public void Init()
             {
-                var allTypes = Assembly.GetTypes();
-                for (var tIndex = 0; tIndex < allTypes.Length; tIndex++)
+                var allTypes = _assembly.GetTypes();
+                for (var tIndex = 0; tIndex < allTypes.Length; ++tIndex)
                 {
                     var t = allTypes[tIndex];
                     var isVisbible = t.IsPublic
@@ -151,11 +157,20 @@ namespace XamlX.IL
                         }
                         else
                         {
+#if NET10_0_OR_GREATER
+                            ref SreType? sreType =
+                                ref System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(_typeDic, t.DeclaringType.FullName!, out bool found);
+                            if (!found)
+                            {
+                                sreType = _system!.ResolveType(t);
+                            }
+#else
                             if (_typeDic.ContainsKey(t.DeclaringType.FullName!))
                             {
                                 var x = _system!.ResolveType(t);
                                 _typeDic.Add(t.FullName!, x);
                             }
+#endif
                         }
                     }
                 }
@@ -196,11 +211,12 @@ namespace XamlX.IL
             private IReadOnlyList<IXamlEventInfo>? _events;
             private IXamlType? _baseType;
             private IXamlType? _declaringType;
+            protected SreAssembly? _assembly;
             [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.All)] public Type Type { get; }
 
             public SreType(SreTypeSystem system, SreAssembly? asm, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.All)] Type type): base(system, type)
             {
-                Assembly = asm;
+                _assembly = asm;
                 Type = type;
             }
 
@@ -212,7 +228,7 @@ namespace XamlX.IL
             public string? Namespace => Type.Namespace;
             public bool IsPublic => Type.IsPublic;
             public bool IsNestedPrivate => Type.IsNestedPrivate;
-            public IXamlAssembly? Assembly { get; }
+            public IXamlAssembly? Assembly => _assembly;
 
             public IReadOnlyList<IXamlProperty> Properties =>
                 _properties ??= Type

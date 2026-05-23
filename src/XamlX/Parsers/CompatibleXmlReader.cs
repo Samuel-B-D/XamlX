@@ -7,10 +7,10 @@ namespace XamlX.Parsers
 {
 	internal class CompatibleXmlReader : XmlReader, IXmlLineInfo, IXmlNamespaceResolver
 	{
-		class Scope(int depth, List<string> ignore)
+		class Scope(int depth, HashSet<string> ignore)
 		{
 			public int Depth { get; set; } = depth;
-			public List<string> Ignore { get; set; } = ignore;
+			public HashSet<string> Ignore { get; set; } = ignore;
 		}
 
 		private readonly XmlReader _base;
@@ -35,18 +35,25 @@ namespace XamlX.Parsers
 			_baseNamespaceResolver = _base as IXmlNamespaceResolver;
 		}
 
-		private static readonly char[] Splitter = new[] {' '};
-
 		void PushScope(string prefixes)
 		{
 			var newIgnore = new HashSet<string>(_scope.Ignore);
-			foreach (var prefix in prefixes.Split(Splitter, StringSplitOptions.RemoveEmptyEntries))
+			int lastPrefixStart = 0;
+			for (int i = 1; i <= prefixes.Length; ++i)
 			{
-				if (LookupNamespace(prefix) is { } ns)
-					newIgnore.Add(ns);
+				if (i >= prefixes.Length || prefixes[i] == ' ')
+				{
+					if (LookupNamespace(prefixes.Substring(lastPrefixStart, i - lastPrefixStart)) is { } ns)
+					{
+						newIgnore.Add(ns);
+					}
+
+					++i;
+					lastPrefixStart = i;
+				}
 			}
 
-			var newScope = new Scope(Depth, newIgnore.ToList());
+			var newScope = new Scope(Depth, newIgnore);
 			_scopeStack.Push(_scope);
 			_scope = newScope;
 		}
@@ -127,7 +134,7 @@ namespace XamlX.Parsers
 				do
 				{
 					if (ShouldIgnore(NamespaceURI))
-						_ignoredAttributes++;
+						++_ignoredAttributes;
 
 				} while (_base.MoveToNextAttribute());
 			}
@@ -189,7 +196,7 @@ namespace XamlX.Parsers
 				throw new ArgumentException();
 			MoveToElement();
 			MoveToFirstAttribute();
-			for (var c = 0; c < i; c++)
+			for (var c = 0; c < i; ++c)
 				MoveToNextAttribute();
 		}
 
